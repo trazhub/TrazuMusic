@@ -904,7 +904,9 @@ fn portrait_panel(look: &crate::preset::Preset, content: Rect, fullscreen: bool)
     let top_pad = (content.height() * 0.03).clamp(16.0, 48.0);
     // Up to about half the height, but the panel under it keeps 600 points at least: a few
     // lines even in a theme with large lyrics, in a window only just tall enough to stack.
-    let column = (content.height() * 0.48).min(content.height() - 600.0);
+    // A phone is short: the panel under the cover keeps less.
+    let keep = if cfg!(target_os = "android") { 330.0 } else { 600.0 };
+    let column = (content.height() * 0.48).min(content.height() - keep);
     let max_h = (column - top_pad - above - below - 16.0).max(100.0);
     let cs = &look.cover;
     // The theme's limit, but not its steps by window width: here the cover has the whole width.

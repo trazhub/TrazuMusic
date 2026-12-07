@@ -8,6 +8,10 @@ use super::App;
 
 impl App {
     /// Open the system file picker for songs to upload; it runs on its own thread.
+    #[cfg(target_os = "android")]
+    pub(super) fn pick_uploads(&self, _ctx: &egui::Context) {}
+
+    #[cfg(not(target_os = "android"))]
     pub(super) fn pick_uploads(&self, ctx: &egui::Context) {
         let (slot, ctx) = (self.picked_uploads.clone(), ctx.clone());
         std::thread::spawn(move || {
@@ -22,6 +26,10 @@ impl App {
     /// Open the system file picker for a playlist's new picture; it runs on its own thread,
     /// which also makes the picture a cover, for Edit playlist to show and send. Marked
     /// with the playlist it's for, so it never lands in another one's dialog.
+    #[cfg(target_os = "android")]
+    pub(super) fn pick_cover(&self, _ctx: &egui::Context, _playlist: String) {}
+
+    #[cfg(not(target_os = "android"))]
     pub(super) fn pick_cover(&self, ctx: &egui::Context, playlist: String) {
         let (slot, ctx) = (self.picked_cover.clone(), ctx.clone());
         std::thread::spawn(move || {

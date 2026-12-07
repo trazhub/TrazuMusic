@@ -174,9 +174,17 @@ fn extract(archive: &[u8], top: &str, zip: bool) -> anyhow::Result<Vec<u8>> {
         z.by_name(&format!("{top}/node.exe"))?.read_to_end(&mut out)?;
     } else {
         let want = format!("{top}/bin/node");
-        let mut tar = tar::Archive::new(liblzma::read::XzDecoder::new(archive));
-        let mut entry = tar.entries()?.filter_map(Result::ok).find(|e| e.path().is_ok_and(|p| p.to_string_lossy() == want)).ok_or_else(|| anyhow::anyhow!("no {want} in the archive"))?;
-        entry.read_to_end(&mut out)?;
+        #[cfg(target_os = "android")]
+        {
+            let _ = want;
+            anyhow::bail!("Node.js is not downloaded on Android");
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let mut tar = tar::Archive::new(liblzma::read::XzDecoder::new(archive));
+            let mut entry = tar.entries()?.filter_map(Result::ok).find(|e| e.path().is_ok_and(|p| p.to_string_lossy() == want)).ok_or_else(|| anyhow::anyhow!("no {want} in the archive"))?;
+            entry.read_to_end(&mut out)?;
+        }
     }
     anyhow::ensure!(out.len() > 10_000_000, "node binary looks truncated ({} bytes)", out.len());
     Ok(out)

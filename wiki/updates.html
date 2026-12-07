@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Updates · TrazuMusic</title>
+<meta name="description" content="TrazuMusic: YouTube Music in a fast native Android app. Install guide, sign-in help and updates.">
+<link rel="icon" href="img/icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header><nav>
+<a class="brand" href="index.html"><img src="img/icon.png" alt="">TrazuMusic</a>
+<a class="l" href="install.html">Install</a>
+<a class="l" href="sign-in.html">Sign in</a>
+<a class="l" href="updates.html" aria-current="page">Updates</a>
+<a class="l" href="troubleshooting.html">Troubleshooting</a>
+<a class="l" href="build.html">Build</a>
+<a class="l" href="about.html">About</a>
+<a class="l" href="https://github.com/trazhub/TrazuMusic">GitHub</a>
+</nav></header>
+<main>
+
+<h1>Updates</h1>
+<p class="lead">New versions are published on the <a href="https://github.com/trazhub/TrazuMusic/releases">Releases page</a> of this project, and the app checks it for you.</p>
+<h2>In the app</h2>
+<p>When a newer version is out, the app says so and links to the release. Download the APK from there and open it: Android installs it over the old version and keeps your data.</p>
+<h2>Why a manual step?</h2>
+<p>Android does not let an app replace itself quietly. A new APK must be signed with the same key as the one you have, and have a higher version number; both are true for every official release.</p>
+<h2>If the update will not install</h2>
+<ul><li><b>"App not installed"</b>: the APK was built with a different key (for example one you built yourself). Uninstall first, then install; your settings are lost.</li>
+<li><b>"Blocked by Play Protect"</b>: choose <i>Install anyway</i>.</li></ul>
+<h2>Version history</h2>
+<table><tr><th>Version</th><th>Changes</th></tr>
+<tr><td>0.4.2</td><td>Fixes for Google sign-in (browser identity, Back and Cancel, rotation, offline errors). Layout respects notches and gesture bars; wider screens show more columns. Updates now come from this project.</td></tr></table>
+
+</main>
+<footer>TrazuMusic is free software under the GPL-3.0 and is not affiliated with YouTube or Google. <a href="about.html">Credits</a></footer>
+</body>
+</html>

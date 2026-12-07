@@ -525,7 +525,8 @@ pub fn rail_w(app: &App) -> f32 {
 /// Whether the sidebar shows as a rail: the listener's choice, turned around in a theme
 /// that starts as one, so the same button opens and closes it either way.
 pub fn is_rail(app: &App) -> bool {
-    app.sidebar_collapsed != app.look().app.nav_item.rail
+    // A phone has no room for the open sidebar: always the icon rail.
+    cfg!(target_os = "android") || app.sidebar_collapsed != app.look().app.nav_item.rail
 }
 
 /// How collapsed the sidebar is, 0 (full) to 1 (icon rail), eased over the toggle.
@@ -1196,10 +1197,10 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         if back.clicked() {
             app.nav_back(ui.ctx());
         }
-        if icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
+        if !cfg!(target_os = "android") && icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
             app.nav_forward();
         }
-        if refresh_button(ui).clicked() {
+        if !cfg!(target_os = "android") && refresh_button(ui).clicked() {
             app.refresh();
         }
         if show_logo && cfg!(target_os = "macos") {
@@ -1210,7 +1211,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         // Room for the account button, and the window buttons when they're over this row;
         // in a narrow window the box gives way rather than run under them.
         let reserve = if in_notch { 0.0 } else { 50.0 } + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0);
-        let narrowest = if super::titlebar::custom() { 120.0 } else { 240.0 };
+        let narrowest = if super::titlebar::custom() || cfg!(target_os = "android") { 120.0 } else { 240.0 };
         let sl = &app.look().app.search_look;
         let (lead, width) = search_box_layout(
             ui.max_rect().x_range(),
@@ -1869,6 +1870,9 @@ fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, 
 const SEEK_LIP: f32 = 6.0;
 
 pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
+    if cfg!(target_os = "android") {
+        return mobile_bar(app, ui);
+    }
     let full = ui.max_rect();
     // A click on the bar's empty space opens Now playing, or closes it, as on the website.
     // Registered first, so everything on the bar keeps its own clicks.
@@ -3159,5 +3163,112 @@ mod tests {
         // Capsule spans 28..=1428, midpoint 728.
         assert_eq!(box_left + w * 0.5, 728.0);
         assert!(box_left + w <= row.min + 1400.0 - 16.0);
+    }
+}
+
+/// The phone's player bar: the cover, the song, previous / play / next, and a thin line
+/// for how far along it is. Tapping it opens Now playing.
+fn mobile_bar(app: &mut App, ui: &mut Ui) {
+    let all = ui.max_rect();
+    let full = Rect::from_min_size(all.min, vec2(all.width(), MOBILE_BAR_H));
+    let nav_row = Rect::from_min_max(pos2(all.left(), full.bottom()), all.max);
+    ui.painter().rect_filled(all, 0.0, theme::shade(0.35));
+    ui.painter().hline(all.x_range(), nav_row.top(), egui::Stroke::new(1.0, theme::glass(0.08)));
+    mobile_nav(app, ui, nav_row);
+    // Registered first, so the buttons on top keep their own taps.
+    if ui.interact(full, ui.scope_id().with("m-bar"), Sense::click()).clicked() {
+        app.actions.push(Action::OpenNowPlaying(!app.np_open));
+    }
+    let track = app.current().cloned();
+    let playing = app.playing() || app.buffering;
+    let status = app.audio.status.clone();
+    let total = status.duration().map(|d| d.as_secs_f32()).or(track.as_ref().and_then(|t| t.duration).map(|d| d as f32)).unwrap_or(0.0);
+    let pos = status.position_smooth().as_secs_f32().min(total.max(0.0));
+    // Tap or drag along the top edge to seek.
+    let seek = ui.interact(Rect::from_min_size(full.min, vec2(full.width(), 22.0)), ui.scope_id().with("m-seek"), Sense::click_and_drag());
+    if total > 0.0
+        && let Some(p) = seek.interact_pointer_pos()
+    {
+        let t = ((p.x - full.left()) / full.width()).clamp(0.0, 1.0) * total;
+        if seek.dragged() {
+            app.seek_drag = Some(t);
+        }
+        if seek.drag_stopped() || seek.clicked() {
+            app.seek_drag = None;
+            app.actions.push(Action::Seek(t));
+        }
+    }
+    let pos = app.seek_drag.unwrap_or(pos).min(total.max(0.0));
+    let painter = ui.painter();
+    painter.hline(full.x_range(), full.top() + 1.0, egui::Stroke::new(3.0, theme::glass(0.15)));
+    if total > 0.0 {
+        painter.hline(egui::Rangef::new(full.left(), full.left() + full.width() * (pos / total)), full.top() + 1.0, egui::Stroke::new(3.0, app.accent_color()));
+    }
+    let cy = full.center().y;
+    let art_side = full.height() - 16.0;
+    let art = Rect::from_center_size(pos2(full.left() + 10.0 + art_side / 2.0, cy), Vec2::splat(art_side));
+    let mut tap = |ui: &mut Ui, x: f32, glyph: char, px: f32, name: &str| -> bool {
+        let c = pos2(x, cy);
+        let resp = ui.interact(Rect::from_center_size(c, Vec2::splat(48.0)), ui.scope_id().with(name), Sense::click());
+        icon_at(ui, c, glyph, px, theme::text());
+        resp.clicked()
+    };
+    let right = full.right() - 8.0;
+    let next_x = right - 24.0;
+    let play_x = next_x - 52.0;
+    let prev_x = play_x - 52.0;
+    if tap(ui, next_x, icon::SKIP_FORWARD, 24.0, "m-next") {
+        app.next();
+    }
+    if tap(ui, play_x, if playing { icon::PAUSE } else { icon::PLAY }, 30.0, "m-play") {
+        app.toggle();
+    }
+    if tap(ui, prev_x, icon::SKIP_BACK, 24.0, "m-prev") {
+        app.prev();
+    }
+    let text_left = art.right() + 10.0;
+    let text_w = (prev_x - 26.0 - text_left).max(20.0);
+    match &track {
+        Some(t) => {
+            paint_cover(ui, art, &t.thumbs, 6.0, 1.0);
+            let clip = Rect::from_min_size(pos2(text_left, full.top()), vec2(text_w, full.height()));
+            let p = ui.painter().with_clip_rect(clip);
+            p.text(pos2(text_left, cy - 9.0), Align2::LEFT_CENTER, &t.title, theme::semibold(15.0), theme::text());
+            p.text(pos2(text_left, cy + 11.0), Align2::LEFT_CENTER, t.artist_line(), theme::regular(13.0), theme::text_dim());
+        }
+        None => {
+            ui.painter().text(pos2(full.left() + 16.0, cy), Align2::LEFT_CENTER, "Nothing playing", theme::regular(14.0), theme::text_dim());
+        }
+    }
+}
+
+/// The phone's bar: the player, then the pages to go to.
+pub const MOBILE_BAR_H: f32 = 64.0;
+pub const MOBILE_NAV_H: f32 = 64.0;
+
+/// The row of pages along the bottom, in place of the sidebar. Its icons sit high in the
+/// row, clear of the system's gesture bar.
+fn mobile_nav(app: &mut App, ui: &mut Ui, row: Rect) {
+    let p = app.page.clone();
+    let settings_open = app.settings_open;
+    let items: [(char, &str, Page, bool); 5] = [
+        (icon::HOUSE, crate::tr!("settings-home"), Page::Home, p == Page::Home),
+        (icon::COMPASS, crate::tr!("nav-explore"), Page::Explore, matches!(p, Page::Explore | Page::Mood(_))),
+        (icon::LIBRARY, crate::tr!("nav-library"), Page::Library(LibTab::Playlists), matches!(p, Page::Library(_))),
+        (icon::USERS, crate::tr!("nav-listen-together"), Page::Jam, p == Page::Jam),
+        (icon::SETTINGS, crate::tr!("settings-title"), Page::Settings, p == Page::Settings),
+    ];
+    let w = row.width() / items.len() as f32;
+    let accent = app.accent_color();
+    for (i, (glyph, label, page, here)) in items.into_iter().enumerate() {
+        let cell = Rect::from_min_size(pos2(row.left() + w * i as f32, row.top()), vec2(w, row.height()));
+        let selected = here && (page == Page::Settings || !settings_open);
+        let resp = ui.interact(cell, ui.scope_id().with(("m-nav", i)), Sense::click());
+        let color = if selected { accent } else { theme::text_dim() };
+        icon_at(ui, pos2(cell.center().x, cell.top() + 20.0), glyph, 22.0, color);
+        ui.painter().text(pos2(cell.center().x, cell.top() + 41.0), Align2::CENTER_CENTER, label, theme::regular(11.0), color);
+        if resp.clicked() {
+            app.actions.push(Action::Go(page));
+        }
     }
 }

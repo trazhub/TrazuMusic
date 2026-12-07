@@ -9,7 +9,9 @@
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+#[cfg(not(target_os = "android"))]
 use discord_rich_presence::activity::{Activity, ActivityType, Assets, Button, StatusDisplayType, Timestamps};
+#[cfg(not(target_os = "android"))]
 use discord_rich_presence::{DiscordIpc, DiscordIpcClient};
 use serde::{Deserialize, Serialize};
 
@@ -359,6 +361,13 @@ pub struct Discord {
 }
 
 impl Discord {
+    /// No Discord on a phone to talk to.
+    #[cfg(target_os = "android")]
+    pub fn spawn() -> Option<Self> {
+        None
+    }
+
+    #[cfg(not(target_os = "android"))]
     pub fn spawn() -> Option<Self> {
         let id = std::env::var("YTM_DISCORD_ID").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| CLIENT_ID.to_owned());
         let (tx, rx) = crossbeam_channel::unbounded();
@@ -372,6 +381,7 @@ impl Discord {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn run(id: &str, rx: Receiver<Option<Card>>) {
     let mut client: Option<DiscordIpcClient> = None;
     let mut want: Option<Card> = None;
@@ -437,6 +447,7 @@ fn run(id: &str, rx: Receiver<Option<Card>>) {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn activity(c: &Card) -> Activity<'_> {
     let mut a = Activity::new().activity_type(ActivityType::Listening).status_display_type(match c.status {
         Status::Name => StatusDisplayType::Name,

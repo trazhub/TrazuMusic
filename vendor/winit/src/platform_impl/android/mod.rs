@@ -90,6 +90,10 @@ struct SharedFlag {
     flag: Arc<AtomicBool>,
 }
 
+/// Set while the activity is paused (screen off, another app in front): the window then reports
+/// itself invisible, so the app keeps running its logic (music goes on) without painting.
+static BACKGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 // Used for queuing redraws from arbitrary threads. We don't care how many
 // times a redraw is requested (so don't actually need to queue any data,
 // we just need to know at the start of a main loop iteration if a redraw
@@ -272,6 +276,7 @@ impl<T: 'static> EventLoop<T> {
                 MainEvent::Resume { .. } => {
                     debug!("App Resumed - is running");
                     self.running = true;
+                    BACKGROUND.store(false, std::sync::atomic::Ordering::Relaxed);
                 },
                 MainEvent::SaveState { .. } => {
                     // XXX: how to forward this state to applications?
@@ -281,6 +286,7 @@ impl<T: 'static> EventLoop<T> {
                 MainEvent::Pause => {
                     debug!("App Paused - stopped running");
                     self.running = false;
+                    BACKGROUND.store(true, std::sync::atomic::Ordering::Relaxed);
                 },
                 MainEvent::Stop => {
                     // XXX: how to forward this state to applications?
@@ -549,7 +555,7 @@ impl<T: 'static> EventLoop<T> {
         self.pending_redraw |= self.redraw_flag.get_and_reset();
 
         timeout =
-            if self.running && (self.pending_redraw || self.user_events_receiver.has_incoming()) {
+            if (self.running && self.pending_redraw) || self.user_events_receiver.has_incoming() {
                 // If we already have work to do then we don't want to block on the next poll
                 Some(Duration::ZERO)
             } else {
@@ -579,8 +585,8 @@ impl<T: 'static> EventLoop<T> {
                     // a wake up here so we can ignore the wake up if there are no events/requests.
                     // We also ignore wake ups while suspended.
                     self.pending_redraw |= self.redraw_flag.get_and_reset();
-                    if !self.running
-                        || (!self.pending_redraw && !self.user_events_receiver.has_incoming())
+                    if !self.user_events_receiver.has_incoming()
+                        && (!self.running || !self.pending_redraw)
                     {
                         return;
                     }
@@ -868,7 +874,7 @@ impl Window {
     pub fn set_visible(&self, _visibility: bool) {}
 
     pub fn is_visible(&self) -> Option<bool> {
-        None
+        if BACKGROUND.load(std::sync::atomic::Ordering::Relaxed) { Some(false) } else { None }
     }
 
     pub fn set_resizable(&self, _resizeable: bool) {}

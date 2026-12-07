@@ -2043,7 +2043,8 @@ pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: 
             }
             ui.label(egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text()));
         });
-        if let Some((left, right)) = arrows {
+        // A phone swipes the shelf; the arrows would only crowd the heading.
+        if let Some((left, right)) = arrows.filter(|_| !cfg!(target_os = "android")) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if !left && !right {
                     // They keep their room, or the page would shift as they come and go.

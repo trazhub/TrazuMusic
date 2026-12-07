@@ -60,9 +60,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
-const ALL_RELEASES: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases";
-const BY_TAG: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases/tags/v";
-pub const RELEASES: &str = "https://github.com/grapedjuice/ytm-rs/releases";
+const ALL_RELEASES: &str = "https://api.github.com/repos/trazhub/TrazuMusic/releases";
+const BY_TAG: &str = "https://api.github.com/repos/trazhub/TrazuMusic/releases/tags/v";
+pub const RELEASES: &str = "https://github.com/trazhub/TrazuMusic/releases";
 
 /// The first argument of the staged helper (see [`apply_main`]).
 const APPLY_FLAG: &str = "--apply-update";
@@ -219,13 +219,16 @@ fn in_flatpak(info: &Path, pretend: bool) -> bool {
 /// Whether a package manager owns this copy (the .deb, the Arch package, the .rpm or a
 /// Flatpak), or it's an AppImage with no file to replace: it only says a new version is out.
 pub fn packaged() -> bool {
-    flatpak() || deb() || pacman() || rpm() || (appimage() && appimage_file().is_none())
+    // Android installs an APK by hand: the app only says a new one is out.
+    cfg!(target_os = "android") || flatpak() || deb() || pacman() || rpm() || (appimage() && appimage_file().is_none())
 }
 
 /// What to do with the new version, for a copy a package manager owns. A Flatpak
 /// comes first: one made from the .deb or the Arch package keeps its marker.
 pub fn package_step() -> &'static str {
-    if flatpak() {
+    if cfg!(target_os = "android") {
+        crate::tr!("window-package-android")
+    } else if flatpak() {
         crate::tr!("window-package-flatpak")
     } else if pacman() {
         crate::tr!("window-package-instructions")
@@ -693,7 +696,7 @@ impl Updater {
         let version = tag.trim_start_matches('v').to_owned();
         // A Flatpak downloads nothing, so it doesn't wait for an asset (and there's none
         // for every architecture it may run on): the link is to the release's page.
-        if flatpak() {
+        if flatpak() || cfg!(target_os = "android") {
             log::info!("update: {version} is out");
             return Ok(State::Available { url: format!("{RELEASES}/tag/{tag}"), version });
         }

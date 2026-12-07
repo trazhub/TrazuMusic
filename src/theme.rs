@@ -1481,7 +1481,7 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/System/Library/Fonts/Apple Symbols.ttf", 0),
 ];
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
 const CANDIDATES: &[(&str, u32)] = &[
     ("/usr/share/fonts/noto/NotoSans-Regular.ttf", 0),
     ("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", 0),
@@ -1952,3 +1952,22 @@ mod tests {
         assert_eq!(cjk_order("en-US"), None);
     }
 }
+
+/// Android's own scripts, from the fonts every phone ships: Hindi and the other Indian
+/// scripts, Arabic, Hebrew, Thai, CJK.
+#[cfg(target_os = "android")]
+const CANDIDATES: &[(&str, u32)] = &[
+    ("/system/fonts/NotoSansDevanagari-VF.ttf", 0),
+    ("/system/fonts/NotoSansBengali-VF.ttf", 0),
+    ("/system/fonts/NotoSansGurmukhi-VF.ttf", 0),
+    ("/system/fonts/NotoSansGujarati-Regular.ttf", 0),
+    ("/system/fonts/NotoSansTamil-VF.ttf", 0),
+    ("/system/fonts/NotoSansTelugu-VF.ttf", 0),
+    ("/system/fonts/NotoSansKannada-VF.ttf", 0),
+    ("/system/fonts/NotoSansMalayalam-VF.ttf", 0),
+    ("/system/fonts/NotoNaskhArabic-Regular.ttf", 0),
+    ("/system/fonts/NotoSansHebrew-Regular.ttf", 0),
+    ("/system/fonts/NotoSansThai-Regular.ttf", 0),
+    ("/system/fonts/NotoSansCJK-Regular.ttc", 0),
+    ("/system/fonts/NotoSansSymbols-Regular-Subsetted.ttf", 0),
+];

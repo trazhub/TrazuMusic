@@ -16,6 +16,10 @@ mod related;
 mod dev;
 mod dialogs;
 mod find;
+#[cfg(not(target_os = "android"))]
+mod hotkeys;
+#[cfg(target_os = "android")]
+#[path = "hotkeys_android.rs"]
 mod hotkeys;
 mod integrations;
 mod jam;
@@ -56,6 +60,25 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
+
+/// Points the system bars and a notch take from each edge (left, top, right, bottom), as f32 bits.
+static SAFE_INSETS: [std::sync::atomic::AtomicU32; 4] = [const { std::sync::atomic::AtomicU32::new(0) }; 4];
+
+/// The free area Android leaves the app, so phones with a notch, a gesture bar or a three-button
+/// bar all lay out right. All zeros off Android.
+pub fn safe_insets() -> [f32; 4] {
+    std::array::from_fn(|i| f32::from_bits(SAFE_INSETS[i].load(std::sync::atomic::Ordering::Relaxed)))
+}
+
+#[cfg(target_os = "android")]
+fn set_safe_insets(ppp: f32) {
+    if let Some(px) = crate::android_insets_px() {
+        // Cap each edge: a bad report must never push the page off a small screen.
+        for (slot, v) in SAFE_INSETS.iter().zip(px) {
+            slot.store((v / ppp.max(0.5)).clamp(0.0, 96.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
 
 use crossbeam_channel::Receiver;
 use egui::{Color32, Ui};
@@ -1900,6 +1923,9 @@ impl App {
     }
 
     fn bar_height(&self) -> f32 {
+        if cfg!(target_os = "android") {
+            return shell::MOBILE_BAR_H + shell::MOBILE_NAV_H + safe_insets()[3];
+        }
         let c = &self.look().chrome;
         if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height }
     }
@@ -1975,6 +2001,83 @@ impl eframe::App for App {
         hotkeys::poll(self, ctx, frame);
         // System media controls and taskbar buttons follow the player however it changed.
         let playing = self.playing() || self.buffering;
+        #[cfg(target_os = "android")]
+        {
+            set_safe_insets(ctx.pixels_per_point());
+            let loaded = self.current().is_some();
+            let (title, artist) = self.current().map(|t| (t.title.to_string(), t.artist_line().to_string())).unwrap_or_default();
+            let pos = self.resume_at.unwrap_or_else(|| self.audio.status.position());
+            let dur = self.audio.status.stream_duration(self.generation).map_or(0, |d| d.as_millis() as u64);
+            let art = self.current().and_then(crate::backend::art_url).unwrap_or_default();
+            // The line being sung, for the car's screen, which has no lyrics view of its own.
+            let lyric = self
+                .lyrics
+                .as_ref()
+                .filter(|(id, _)| self.current().is_some_and(|t| t.id == *id))
+                .and_then(|(_, set)| set.sources.iter().find(|l| crate::lyrics::usable(l) && l.sync != crate::lyrics::Sync::None))
+                .and_then(|l| l.lines.iter().rev().find(|x| x.start as u64 <= pos.as_millis() as u64 && !x.text.trim().is_empty() && !x.instrumental))
+                .map(|x| x.text.trim().to_owned())
+                .unwrap_or_default();
+            crate::playback_service::sync(loaded, playing, &title, &artist, &art, &lyric, pos.as_millis() as u64, dur);
+            // In the background nothing else asks for a frame: keep the logic ticking (next song, buttons).
+            if loaded {
+                ctx.request_repaint_after(Duration::from_millis(500));
+            }
+            {
+                // The car's browse screens: the songs coming up, and what played lately.
+                use std::hash::{Hash, Hasher};
+                static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if self.logged_in && self.history.is_none() && !ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    self.backend.request(Req::History);
+                }
+                let from = self.queue.index.unwrap_or(0);
+                let upcoming: Vec<&Track> = self.queue.entries.iter().skip(from).take(50).map(|e| &e.track).collect();
+                let lately: Vec<&Track> = self.history.iter().flatten().take(50).collect();
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                for t in upcoming.iter().chain(&lately) {
+                    t.id.hash(&mut h);
+                }
+                (upcoming.len(), lately.len()).hash(&mut h);
+                crate::playback_service::publish_browse(h.finish(), || {
+                    let song = |t: &&Track| serde_json::json!({"id": t.id, "t": t.title, "a": t.artist_line().to_string(), "u": crate::backend::art_url(t)});
+                    serde_json::json!({"q": upcoming.iter().map(song).collect::<Vec<_>>(), "h": lately.iter().map(song).collect::<Vec<_>>()}).to_string()
+                });
+            }
+            while let Some(cmd) = crate::playback_service::take_command() {
+                log::info!("notification button: {cmd}");
+                match cmd.as_str() {
+                    c if c.starts_with("play:") => {
+                        // Picked in the car: the song with the ones listed beside it.
+                        let (queue, id) = match &c[5..] {
+                            r if r.starts_with("q:") => (true, &r[2..]),
+                            r => (false, r.trim_start_matches("h:")),
+                        };
+                        let tracks: Vec<Track> = if queue { self.queue.entries.iter().map(|e| e.track.clone()).collect() } else { self.history.clone().unwrap_or_default() };
+                        if let Some(i) = tracks.iter().position(|t| t.id == id) {
+                            self.play_list(tracks, i);
+                        }
+                    }
+                    "prev" => self.prev(),
+                    "next" => self.next(),
+                    "play" => {
+                        if !playing {
+                            self.toggle();
+                        }
+                    }
+                    "pause" => {
+                        if playing {
+                            self.toggle();
+                        }
+                    }
+                    c if c.starts_with("seek:") => {
+                        if let Ok(ms) = c[5..].parse::<u64>() {
+                            self.seek_to(Duration::from_millis(ms));
+                        }
+                    }
+                    _ => self.toggle(),
+                }
+            }
+        }
         if let Some(m) = &mut self.media {
             // Play and pause from the OS skip the frame while they'd do what `toggle` does.
             m.set_direct(self.queue.index.is_some() && self.resume_at.is_none() && !self.jam.guest());
@@ -2355,6 +2458,7 @@ impl eframe::App for App {
             let full_side = shell::sidebar_w(self, &ctx);
             let collapse = shell::sidebar_collapse(self, &ctx);
             let side_w = full_side - (full_side - shell::rail_w(self)) * collapse;
+            let (side_w, side_frame) = if cfg!(target_os = "android") { (0.0, egui::Frame::new()) } else { (side_w, side_frame) };
             let side = egui::Panel::left("nav").resizable(false)
                 .exact_size(side_w)
                 .frame(side_frame)
@@ -2368,7 +2472,9 @@ impl eframe::App for App {
                         bg.paint(&ui.painter().with_clip_rect(band), screen, crate::shader::Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: b.saturation, dim: a, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
                         shell::vgradient(ui.painter(), band, Color32::TRANSPARENT, shell::base_color(self));
                     }
-                    shell::sidebar(self, ui)
+                    if !cfg!(target_os = "android") {
+                        shell::sidebar(self, ui)
+                    }
                 });
             // Once it's all the way open, and Now Playing isn't over it: its edge drags.
             if collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
@@ -2408,7 +2514,7 @@ impl eframe::App for App {
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             let _content = egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
+                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: if cfg!(target_os = "android") { 10 + safe_insets()[0].round() as i8 } else { 28 }, right: if cfg!(target_os = "android") { 10 + safe_insets()[2].round() as i8 } else { 0 }, top: titlebar::top_margin(14, 42.0).saturating_add(safe_insets()[1].round() as i8), bottom: 0 }))
                 .show(ui, |ui| {
                     let glass = crate::shader::glass_ready() && !light;
                     let under_top = glass && app_style.glass.top_bar.is_some();

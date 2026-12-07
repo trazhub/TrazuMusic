@@ -26,6 +26,7 @@ mod discord;
 #[cfg(target_os = "macos")]
 mod dock_icon;
 mod downloads;
+#[cfg(not(target_os = "android"))]
 mod hotkeys;
 mod images;
 mod jam;
@@ -35,7 +36,14 @@ mod lastfm;
 mod scrobble_store;
 #[cfg(test)]
 mod scrobble_tests;
+#[cfg(not(target_os = "android"))]
 mod login;
+#[cfg(target_os = "android")]
+#[path = "login_android.rs"]
+mod login;
+#[cfg(target_os = "android")]
+#[path = "playback_service_android.rs"]
+mod playback_service;
 mod link;
 mod listenbrainz;
 mod locale;
@@ -57,7 +65,15 @@ mod stream;
 mod theme;
 mod transfer;
 mod translate;
+#[cfg(not(target_os = "android"))]
 mod tray;
+#[cfg(target_os = "android")]
+#[path = "tray_android.rs"]
+mod tray;
+#[cfg(not(target_os = "android"))]
+mod turnstile;
+#[cfg(target_os = "android")]
+#[path = "turnstile_android.rs"]
 mod turnstile;
 mod ui;
 mod update;
@@ -74,9 +90,33 @@ use crossbeam_channel::unbounded;
 
 /// Window size on first launch, and the smallest it may be (points).
 pub const DEFAULT_SIZE: [f32; 2] = [1200.0, 780.0];
+#[cfg(not(target_os = "android"))]
 pub const MIN_SIZE: [f32; 2] = [760.0, 480.0];
+/// A phone's window is whatever the screen is.
+#[cfg(target_os = "android")]
+pub const MIN_SIZE: [f32; 2] = [0.0, 0.0];
 
+#[cfg(not(target_os = "android"))]
 fn main() -> eframe::Result {
+    run()
+}
+
+/// Android starts the app here (`android-activity` loads this library and calls it).
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+fn android_main(app: android_activity::AndroidApp) {
+    let _ = ANDROID_APP.set(app.clone());
+    let _ = ANDROID_DATA.set(app.internal_data_path().unwrap_or_else(|| std::path::PathBuf::from("/data/local/tmp")));
+    if let Err(error) = run(app) {
+        log::error!("ytm-rs ended with an error: {error}");
+    }
+}
+
+/// The app's private files folder, which Android gives the app.
+#[cfg(target_os = "android")]
+static ANDROID_DATA: OnceLock<std::path::PathBuf> = OnceLock::new();
+
+fn run(#[cfg(target_os = "android")] android_app: android_activity::AndroidApp) -> eframe::Result {
     // glibc gives each thread that allocates its own heap (up to 8 per core), and what a
     // song frees in one isn't reused by the next song's threads: on Linux the app grew a
     // few MB with every song. Two heaps keep the freed memory in use. And big blocks (a
@@ -94,6 +134,8 @@ fn main() -> eframe::Result {
             unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024) };
         }
     }
+    #[cfg(not(target_os = "android"))]
+    {
     // The updater's helper, run from its copy in the updates folder.
     if update::apply_main() {
         return Ok(());
@@ -132,6 +174,7 @@ fn main() -> eframe::Result {
         deeplink::push(link);
     } else if deeplink::forward_show() {
         return Ok(());
+    }
     }
     init_logging();
     settle_window_system();
@@ -172,7 +215,8 @@ fn main() -> eframe::Result {
     if backdrop::init(&data_dir(), renderer) | ui::init_pill(&data_dir(), renderer) {
         viewport = viewport.with_transparent(true);
     }
-    let options = eframe::NativeOptions {
+    #[allow(unused_mut)]
+    let mut options = eframe::NativeOptions {
         viewport,
         renderer: match renderer {
             renderer::Renderer::OpenGl => eframe::Renderer::Glow,
@@ -195,6 +239,11 @@ fn main() -> eframe::Result {
         wgpu_options: renderer::wgpu_options(),
         ..Default::default()
     };
+
+    #[cfg(target_os = "android")]
+    {
+        options.android_app = Some(android_app);
+    }
 
     // Set once the window and GPU context are up: a GL error after that (a failed
     // `swap_buffers` an hour in) isn't one at start-up and shouldn't switch renderers.
@@ -398,6 +447,9 @@ fn init_logging() {
             builder.target(env_logger::Target::Pipe(Box::new(file)));
         }
     }
+    #[cfg(target_os = "android")]
+    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("ytm-rs"));
+    #[cfg(not(target_os = "android"))]
     builder.init();
     // Panics in the log too: the default hook only writes to stderr, which an app opened
     // from the menu doesn't have, and some panics end the app.
@@ -563,6 +615,9 @@ pub fn data_dir() -> std::path::PathBuf {
     if let Some(dir) = update::portable_dir() {
         return dir.join("data");
     }
+    #[cfg(target_os = "android")]
+    return ANDROID_DATA.get().cloned().unwrap_or_default();
+    #[cfg(not(target_os = "android"))]
     directories::ProjectDirs::from("", "", "ytm-rs").expect("no home directory").data_dir().to_path_buf()
 }
 
@@ -588,4 +643,18 @@ mod tests {
         assert!(saved_on("{\n    \"mini_x11\": \"1\",\n}", "mini_x11"));
         assert!(!saved_on("", "close_to_tray"));
     }
+}
+
+#[cfg(target_os = "android")]
+static ANDROID_APP: OnceLock<android_activity::AndroidApp> = OnceLock::new();
+
+/// Pixels the system bars and a screen cutout take from each edge of the window
+/// (left, top, right, bottom): the window against the area Android says is free for content.
+#[cfg(target_os = "android")]
+pub fn android_insets_px() -> Option<[f32; 4]> {
+    let app = ANDROID_APP.get()?;
+    let window = app.native_window()?;
+    let (w, h) = (window.width() as f32, window.height() as f32);
+    let c = app.content_rect();
+    Some([c.left as f32, c.top as f32, (w - c.right as f32).max(0.0), (h - c.bottom as f32).max(0.0)])
 }

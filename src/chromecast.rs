@@ -240,7 +240,11 @@ pub fn describe(e: &anyhow::Error) -> String {
 
 /// Cast's control channel to a speaker.
 struct Channel {
+    #[cfg(not(target_os = "android"))]
     tls: native_tls::TlsStream<TcpStream>,
+    // Android has no native-tls (no OpenSSL): Chromecast is off there.
+    #[cfg(target_os = "android")]
+    tls: TcpStream,
     /// Bytes read but not yet a whole message.
     pending: Vec<u8>,
     next_id: u64,
@@ -255,7 +259,14 @@ impl Channel {
         tcp.set_nodelay(true)?;
         // Cast devices present certificates of their own, signed by Google's device CA
         // rather than a web one: there's no name to check them against.
+        #[cfg(target_os = "android")]
+        let tls = {
+            drop(tcp);
+            anyhow::bail!("Chromecast speakers are not supported on Android yet");
+        };
+        #[cfg(not(target_os = "android"))]
         let tls = native_tls::TlsConnector::builder().danger_accept_invalid_certs(true).danger_accept_invalid_hostnames(true).build()?;
+        #[cfg(not(target_os = "android"))]
         let tls = tls.connect("cast", tcp).map_err(|e| anyhow!("TLS: {e}"))?;
         let mut ch = Self { tls, pending: Vec::new(), next_id: 0, pinged: Instant::now() };
         ch.connect(RECEIVER)?;
@@ -868,3 +879,14 @@ mod tests {
         assert_eq!(u32::from_le_bytes(h[24..28].try_into().unwrap()), RATE);
     }
 }
+
+/// Android's stand-in for native-tls' stream has no TLS, so `get_ref` is the stream itself.
+#[cfg(target_os = "android")]
+trait GetRef {
+    fn get_ref(&self) -> &Self {
+        self
+    }
+}
+
+#[cfg(target_os = "android")]
+impl GetRef for TcpStream {}
