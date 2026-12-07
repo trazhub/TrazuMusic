@@ -20,6 +20,7 @@
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode|smallestScreenSize|density"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
+            android:screenOrientation="portrait"
             android:launchMode="singleTask">
             <meta-data android:name="android.app.lib_name" android:value="ytm_rs" />
             <intent-filter>

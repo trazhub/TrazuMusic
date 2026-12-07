@@ -2023,6 +2023,15 @@ impl eframe::App for App {
             if loaded {
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
+            // Android's Back (button or gesture): closes what's open, then steps back through
+            // pages, then leaves for the home screen with the music still playing.
+            if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::BrowserBack, pressed: true, repeat: false, .. }))) {
+                if self.fullscreen || self.np_open || self.settings_open || self.search_all_shown().is_some() || !self.back.is_empty() {
+                    self.nav_back(ctx);
+                } else {
+                    crate::playback_service::to_background();
+                }
+            }
             {
                 // The car's browse screens: the songs coming up, and what played lately.
                 use std::hash::{Hash, Hasher};

@@ -11,6 +11,7 @@ public class FocusCb implements AudioManager.OnAudioFocusChangeListener {
         if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
             pausedByUs = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT;
             PlayService.commands.add("pause");
+            if (change == AudioManager.AUDIOFOCUS_LOSS) PlayService.focusLost();
         } else if (change == AudioManager.AUDIOFOCUS_GAIN && pausedByUs) {
             pausedByUs = false;
             PlayService.commands.add("play");

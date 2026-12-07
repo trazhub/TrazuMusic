@@ -10,19 +10,35 @@ use jni::{JNIEnv, JavaVM};
 static LAST: Mutex<Option<(bool, bool, String, String, u64, String)>> = Mutex::new(None);
 static SENT: Mutex<Option<(u64, std::time::Instant)>> = Mutex::new(None);
 
+/// `PlayService`, loaded once through the app's class loader (the system one can't see it).
+static CLASS: std::sync::OnceLock<jni::objects::GlobalRef> = std::sync::OnceLock::new();
+
+/// Runs `f` with the service class and the activity. Called every frame from the UI thread, so:
+/// the thread stays attached to Java rather than attaching each time, the class is looked up
+/// once, and every Java reference `f` makes is freed when it returns (a thread that never goes
+/// back to Java never frees them otherwise, and a long session would run out).
 fn with_class<R>(f: impl FnOnce(&mut JNIEnv, &JClass, &JObject) -> Result<R, String>) -> Result<R, String> {
     let app = crate::ANDROID_APP.get().ok_or("no activity")?;
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut _) }.map_err(|e| e.to_string())?;
-    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+    let mut env = vm.attach_current_thread_permanently().map_err(|e| e.to_string())?;
     let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as *mut _) };
-    let loader = env.call_method(&activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[]).and_then(|v| v.l()).map_err(|e| format!("{e:?}"))?;
-    let name = env.new_string("rs.ytm.android.PlayService").map_err(|e| e.to_string())?;
-    let class = env
-        .call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])
-        .and_then(|v| v.l())
-        .map_err(|e| format!("{e:?}"))?;
-    let class = JClass::from(class);
-    let out = f(&mut env, &class, &activity);
+    let out = env
+        .with_local_frame(32, |env| -> jni::errors::Result<Result<R, String>> {
+            let class = match CLASS.get() {
+                Some(c) => c,
+                None => {
+                    let loader = env.call_method(&activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+                    let name = env.new_string("rs.ytm.android.PlayService")?;
+                    let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+                    let global = env.new_global_ref(class)?;
+                    CLASS.get_or_init(|| global)
+                }
+            };
+            let class: &JClass = class.as_obj().into();
+            Ok(f(env, class, &activity))
+        })
+        .map_err(|e| format!("{e:?}"))
+        .and_then(|r| r);
     if env.exception_check().unwrap_or(false) {
         let _ = env.exception_clear();
     }
@@ -66,6 +82,15 @@ pub fn sync(loaded: bool, playing: bool, title: &str, artist: &str, art: &str, l
     });
     if let Err(e) = res {
         log::warn!("playback service: {e}");
+    }
+}
+
+/// Back on the app's first screen: leaves for the home screen, as other apps do, and the music
+/// goes on (closing the activity would end the process).
+pub fn to_background() {
+    let res = with_class(|env, _, activity| env.call_method(activity, "moveTaskToBack", "(Z)Z", &[JValue::Bool(1)]).map(|_| ()).map_err(|e| format!("{e:?}")));
+    if let Err(e) = res {
+        log::warn!("back to home: {e}");
     }
 }
 

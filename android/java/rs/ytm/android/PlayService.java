@@ -31,6 +31,13 @@ public class PlayService extends MediaBrowserService {
 
     // The service is exported for Android Auto, so its own buttons carry a secret only this process knows.
     private static final String KEY = java.util.UUID.randomUUID().toString();
+    private static boolean askedNotify;
+
+    /** Another app took the audio for good: the next play asks for it again. */
+    static void focusLost() {
+        PlayService s = instance;
+        if (s != null) s.dropFocus();
+    }
 
     private PowerManager.WakeLock lock;
     private MediaSession session;
@@ -47,7 +54,9 @@ public class PlayService extends MediaBrowserService {
 
     /** Called from Rust when the song, the play state or the position (a seek) changes. */
     public static void update(Activity act, String title, String artist, String art, String lyric, boolean playing, long posMs, long durMs) {
-        if (Build.VERSION.SDK_INT >= 33 && act.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+        // Asked once per launch: after "Don't allow", every song change would ask again.
+        if (Build.VERSION.SDK_INT >= 33 && !askedNotify && act.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            askedNotify = true;
             act.requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
         }
         Intent i = new Intent(act, PlayService.class);
