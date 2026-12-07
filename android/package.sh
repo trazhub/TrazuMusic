@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION=$(grep -m1 "^version" Cargo.toml | cut -d\" -f2)
-VERSION_CODE=${VERSION_CODE:-2}   # raise this with every release: Android only updates to a higher number
+VERSION_CODE=${VERSION_CODE:-3}   # raise this with every release: Android only updates to a higher number
 SDK=/c/Users/Garv/Android/Sdk
 BT=$SDK/build-tools/34.0.0
 OUT=target/apk
